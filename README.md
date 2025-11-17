@@ -14,6 +14,7 @@ The Delivery Prediction App is a local desktop application that processes sales,
 - **User-Friendly Interface:** Web-based UI (Streamlit) accessible via browser
 - **Flexible Configuration:** Support for custom models and historical data
 - **Detailed Results:** Summary statistics, waste analysis, and downloadable CSV
+- **Maximum Delivery Limits:** Flags SKU-Store combinations where predicted delivery exceeds configured maximums
 
 ## Quick Start
 
@@ -113,7 +114,7 @@ Must include columns:
 
 ### Store Information (门店.xlsx)
 
-Must include columns:
+**Required columns:**
 - 分场编码 (Store ID)
 - 门店名称 (Store name)
 - 片区 (District)
@@ -121,6 +122,16 @@ Must include columns:
 - 负责司机 (Assigned driver)
 - 负责理货员 (Merchandiser)
 - 门店地址 (Address)
+
+**Optional columns (for Maximum Delivery Limits feature):**
+- 商品编码 (Product number) - SKU identifier
+- 最大配送量 (Max delivery) - Maximum allowed delivery quantity for this SKU-Store combination
+
+**Note:** To enable maximum delivery limit checking:
+1. Add two additional columns to your store info file: product_num and max_delivery
+2. Each row should represent a specific store-SKU combination with its maximum delivery limit
+3. The app will automatically detect these columns and flag predictions that exceed the limits
+4. If these columns are not present, the feature is disabled (backward compatible)
 
 ## Output Format
 
@@ -138,6 +149,8 @@ Additional columns (if available):
 - predicted_demand: 87th percentile demand forecast
 - expected_waste: Expected waste quantity
 - expected_waste_rate: Waste rate percentage
+- max_delivery: Maximum allowed delivery quantity (if configured)
+- exceeds_max_delivery: Boolean flag indicating if recommendation exceeds maximum (True/False)
 
 ## Model Information
 

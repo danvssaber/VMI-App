@@ -410,6 +410,13 @@ class EnhancedNewsvendorModel:
         latest_data = current_df.sort_values('date_only').groupby(['storeid', 'product_num']).tail(1).copy()
         latest_data['date_only'] = prediction_date
 
+        # Check if max_delivery exists in the input data
+        has_max_delivery = 'max_delivery' in current_df.columns
+
+        # Store max_delivery values if they exist
+        if has_max_delivery:
+            max_delivery_map = latest_data[['storeid', 'product_num', 'max_delivery']].copy()
+
         # Create features
         pred_fe = self.create_features(pd.concat([current_df, latest_data], ignore_index=True))
         pred_fe = pred_fe[pred_fe['date_only'] == prediction_date]
@@ -434,6 +441,22 @@ class EnhancedNewsvendorModel:
         # Calculate delivery recommendations
         results['recommended_delivery'] = results['predicted_demand'] / (1 - results['expected_waste_rate'])
         results['recommended_delivery'] = results['recommended_delivery'].clip(lower=0).round()
+
+        # Add max_delivery and exceedance flag if available
+        if has_max_delivery:
+            results = results.merge(
+                max_delivery_map,
+                on=['storeid', 'product_num'],
+                how='left'
+            )
+            # Flag where recommended_delivery exceeds max_delivery
+            results['exceeds_max_delivery'] = (
+                (results['max_delivery'].notna()) &
+                (results['recommended_delivery'] > results['max_delivery'])
+            )
+        else:
+            results['max_delivery'] = None
+            results['exceeds_max_delivery'] = False
 
         # Add metadata
         results['expected_waste'] = results['recommended_delivery'] * results['expected_waste_rate']

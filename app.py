@@ -447,6 +447,28 @@ with tab3:
                     high_waste_display = high_waste_display.rename(columns={'expected_waste_rate': 'waste_rate_%'})
                     st.dataframe(high_waste_display, hide_index=True)
 
+        # Max delivery exceedance warning
+        if 'exceeds_max_delivery' in predictions.columns:
+            exceeded = predictions[predictions['exceeds_max_delivery'] == True]
+            if len(exceeded) > 0:
+                st.error(f"🚨 {len(exceeded)} SKU-Store combinations exceed their maximum delivery limits!")
+                with st.expander("View SKUs exceeding max delivery"):
+                    exceeded_display = exceeded[
+                        ['storeid', 'product_num', 'recommended_delivery', 'max_delivery']
+                    ].copy()
+                    exceeded_display['excess_amount'] = (exceeded_display['recommended_delivery'] - exceeded_display['max_delivery']).round()
+                    exceeded_display['excess_percent'] = ((exceeded_display['recommended_delivery'] / exceeded_display['max_delivery'] - 1) * 100).round(1)
+                    exceeded_display = exceeded_display.rename(columns={
+                        'recommended_delivery': 'recommended',
+                        'max_delivery': 'max_allowed',
+                        'excess_amount': 'excess_qty',
+                        'excess_percent': 'excess_%'
+                    })
+                    # Sort by excess percentage descending
+                    exceeded_display = exceeded_display.sort_values('excess_%', ascending=False)
+                    st.dataframe(exceeded_display, hide_index=True)
+                    st.info("💡 Tip: Review these SKUs and consider adjusting the delivery plan or updating the maximum delivery limits.")
+
 # Footer
 st.markdown("---")
 st.markdown("""

@@ -126,23 +126,47 @@ def process_store_info(store_file: str) -> pd.DataFrame:
     if len(store_info.columns) > 8:
         store_info = store_info.drop(store_info.columns[2], axis=1)
 
-    # Standardize column names
-    store_info.columns = ['storeid', 'storenm', 'district', 'store_type', 'driver_assigned', 'merchandiser', 'sales_sep', 'address']
+    # Standardize column names based on number of columns
+    base_columns = ['storeid', 'storenm', 'district', 'store_type', 'driver_assigned', 'merchandiser', 'sales_sep', 'address']
+
+    if len(store_info.columns) >= len(base_columns):
+        store_info.columns = base_columns[:len(store_info.columns)]
+
+    # Check for optional product_num and max_delivery columns (for SKU-specific max values)
+    # Expected format: columns beyond base_columns should be ['product_num', 'max_delivery']
+    has_sku_max_data = False
+    if len(store_info.columns) > len(base_columns):
+        # Additional columns detected - assume they are product_num and max_delivery
+        extra_cols = list(store_info.columns[len(base_columns):])
+        if len(extra_cols) >= 2:
+            store_info.rename(columns={extra_cols[0]: 'product_num', extra_cols[1]: 'max_delivery'}, inplace=True)
+            has_sku_max_data = True
+            print(f"    - Found SKU-specific max delivery data")
 
     # Clean merchandiser column
-    store_info['merchandiser'] = store_info['merchandiser'].replace('无', pd.NA)
+    if 'merchandiser' in store_info.columns:
+        store_info['merchandiser'] = store_info['merchandiser'].replace('无', pd.NA)
 
     # Map store type to numeric
-    store_info['store_type'] = store_info['store_type'].astype(str).str.strip()
-    store_type_map = {'A+': 1, 'A': 2, 'B': 3, 'C': 4, 'D': 5}
-    store_info['store_type'] = store_info['store_type'].map(store_type_map).astype('Int64')
+    if 'store_type' in store_info.columns:
+        store_info['store_type'] = store_info['store_type'].astype(str).str.strip()
+        store_type_map = {'A+': 1, 'A': 2, 'B': 3, 'C': 4, 'D': 5}
+        store_info['store_type'] = store_info['store_type'].map(store_type_map).astype('Int64')
 
-    # Drop sales_sep column
-    store_info = store_info.drop(columns=['sales_sep'])
+    # Drop sales_sep column if exists
+    if 'sales_sep' in store_info.columns:
+        store_info = store_info.drop(columns=['sales_sep'])
+
+    # Convert max_delivery to numeric if present
+    if 'max_delivery' in store_info.columns:
+        store_info['max_delivery'] = pd.to_numeric(store_info['max_delivery'], errors='coerce')
+        print(f"    - SKU-Store combinations with max delivery limits: {store_info['max_delivery'].notna().sum()}")
 
     print(f"    - Loaded {len(store_info):,} stores")
-    print(f"    - Store types: {store_info['store_type'].value_counts().sort_index().to_dict()}")
-    print(f"    - Districts: {store_info['district'].nunique()} unique")
+    if 'store_type' in store_info.columns:
+        print(f"    - Store types: {store_info['store_type'].value_counts().sort_index().to_dict()}")
+    if 'district' in store_info.columns:
+        print(f"    - Districts: {store_info['district'].nunique()} unique")
 
     return store_info
 
@@ -300,12 +324,27 @@ def build_daily_tracker(
     store_info_df = store_info_filtered.copy()
     store_info_df['storeid'] = store_info_df['storeid'].astype(str)
 
-    daily_tracker = daily_tracker.merge(
-        store_info_df[['storeid', 'district', 'store_type', 'driver_assigned', 'merchandiser', 'address']],
-        on='storeid',
-        how='left',
-        suffixes=('', '_store')
-    )
+    # Check if max_delivery data exists (SKU-specific)
+    merge_cols = ['storeid', 'district', 'store_type', 'driver_assigned', 'merchandiser', 'address']
+
+    if 'product_num' in store_info_df.columns and 'max_delivery' in store_info_df.columns:
+        # SKU-specific max delivery data exists
+        store_info_df['product_num'] = store_info_df['product_num'].astype(str)
+        daily_tracker = daily_tracker.merge(
+            store_info_df[['storeid', 'product_num', 'district', 'store_type', 'driver_assigned', 'merchandiser', 'address', 'max_delivery']],
+            on=['storeid', 'product_num'],
+            how='left',
+            suffixes=('', '_store')
+        )
+        print("    - Merged SKU-specific max delivery limits")
+    else:
+        # No SKU-specific max delivery data
+        daily_tracker = daily_tracker.merge(
+            store_info_df[merge_cols],
+            on='storeid',
+            how='left',
+            suffixes=('', '_store')
+        )
 
     if 'storenm_store' in daily_tracker.columns:
         daily_tracker.drop(columns=['storenm_store'], inplace=True)
@@ -355,6 +394,7 @@ def build_daily_tracker(
         'sale_qty', 'sale_amount', 'cumulative_sale_qty', 'cumulative_sale_amount',
         'delivery_qty', 'return_qty', 'net_inventory_change',
         'district', 'store_type', 'driver_assigned', 'has_driver', 'merchandiser', 'has_merchandiser', 'address',
+        'max_delivery',
         'store_product_count', 'store_avg_sale_qty', 'store_avg_sale_amount'
     ]
 
