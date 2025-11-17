@@ -76,6 +76,8 @@ if 'processed_data' not in st.session_state:
     st.session_state.processed_data = None
 if 'predictions' not in st.session_state:
     st.session_state.predictions = None
+if 'driver_splits' not in st.session_state:
+    st.session_state.driver_splits = None
 if 'model_loaded' not in st.session_state:
     st.session_state.model_loaded = False
 if 'model' not in st.session_state:
@@ -336,6 +338,14 @@ with tab3:
                         predictions = model_predictor.predict_next_day(model, daily_tracker)
                         st.session_state.predictions = predictions
 
+                        # Split by driver if driver_assigned column exists
+                        if 'driver_assigned' in predictions.columns:
+                            status_text.text("📦 Splitting deliveries by driver...")
+                            driver_splits = model_predictor.split_by_driver(predictions)
+                            st.session_state.driver_splits = driver_splits
+                        else:
+                            st.session_state.driver_splits = None
+
                         progress_bar.progress(100)
                         status_text.text("✅ Processing complete!")
 
@@ -403,20 +413,88 @@ with tab3:
             hide_index=True
         )
 
-        # Download button
+        # Download buttons
         st.markdown("##### 💾 Download Results")
 
+        # Complete delivery plan download
         csv = predictions.to_csv(index=False).encode('utf-8-sig')  # Use utf-8-sig for Excel compatibility
-
         filename = f"delivery_plan_{summary['prediction_date'].strftime('%Y_%m_%d')}.csv" if summary['prediction_date'] else "delivery_plan.csv"
 
         st.download_button(
-            label="📥 Download Delivery Plan (CSV)",
+            label="📥 Download Complete Delivery Plan (All Drivers)",
             data=csv,
             file_name=filename,
             mime='text/csv',
             use_container_width=True
         )
+
+        # Driver-specific downloads
+        if st.session_state.driver_splits is not None and len(st.session_state.driver_splits) > 0:
+            st.markdown("---")
+            st.markdown("##### 🚗 Driver-Specific Delivery Plans")
+
+            driver_splits = st.session_state.driver_splits
+
+            # Show driver summary
+            driver_summary_data = []
+            for driver_name, driver_df in driver_splits.items():
+                driver_summary_data.append({
+                    'Driver': driver_name if driver_name != 'unassigned' else '⚠️ Unassigned',
+                    'Total Stores': driver_df['storeid'].nunique(),
+                    'Total SKUs': len(driver_df),
+                    'Total Delivery': int(driver_df['recommended_delivery'].sum())
+                })
+
+            st.dataframe(
+                pd.DataFrame(driver_summary_data),
+                use_container_width=True,
+                hide_index=True
+            )
+
+            # Download all driver files as zip
+            import io
+            import zipfile
+
+            zip_buffer = io.BytesIO()
+            with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zip_file:
+                for driver_name, driver_df in driver_splits.items():
+                    # Create CSV for this driver
+                    driver_csv = driver_df.to_csv(index=False)
+                    safe_driver_name = str(driver_name).replace('/', '_').replace('\\', '_')
+                    driver_filename = f"delivery_{safe_driver_name}_{summary['prediction_date'].strftime('%Y_%m_%d')}.csv" if summary['prediction_date'] else f"delivery_{safe_driver_name}.csv"
+                    zip_file.writestr(driver_filename, driver_csv.encode('utf-8-sig'))
+
+            zip_buffer.seek(0)
+            zip_filename = f"delivery_all_drivers_{summary['prediction_date'].strftime('%Y_%m_%d')}.zip" if summary['prediction_date'] else "delivery_all_drivers.zip"
+
+            st.download_button(
+                label=f"📦 Download All Driver Files (ZIP - {len(driver_splits)} files)",
+                data=zip_buffer.getvalue(),
+                file_name=zip_filename,
+                mime='application/zip',
+                use_container_width=True
+            )
+
+            # Individual driver downloads in expander
+            with st.expander("📋 Download Individual Driver Files"):
+                cols = st.columns(2)
+                for idx, (driver_name, driver_df) in enumerate(sorted(driver_splits.items())):
+                    col = cols[idx % 2]
+                    with col:
+                        driver_csv = driver_df.to_csv(index=False).encode('utf-8-sig')
+                        safe_driver_name = str(driver_name).replace('/', '_').replace('\\', '_')
+                        driver_filename = f"delivery_{safe_driver_name}_{summary['prediction_date'].strftime('%Y_%m_%d')}.csv" if summary['prediction_date'] else f"delivery_{safe_driver_name}.csv"
+
+                        display_name = driver_name if driver_name != 'unassigned' else '⚠️ Unassigned'
+
+                        st.download_button(
+                            label=f"📄 {display_name} ({len(driver_df)} SKUs)",
+                            data=driver_csv,
+                            file_name=driver_filename,
+                            mime='text/csv',
+                            key=f"download_driver_{idx}",
+                            use_container_width=True
+                        )
 
         # Additional analysis
         with st.expander("📊 Additional Analysis"):

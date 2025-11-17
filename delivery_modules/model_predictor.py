@@ -57,12 +57,16 @@ def predict_next_day(
         DataFrame with columns:
             - date: prediction date
             - storeid: store ID
+            - storenm: store name
             - product_num: product number
             - recommended_delivery: recommended delivery quantity (rounded to int)
             - predicted_demand: predicted demand (87th percentile)
             - expected_waste: expected waste quantity
             - expected_waste_rate: expected waste rate
             - store_type: store type
+            - district: store district
+            - driver_assigned: assigned driver name/ID
+            - address: store address
     """
     # Determine prediction date
     if prediction_date is None:
@@ -73,6 +77,15 @@ def predict_next_day(
 
     # Ensure daily_tracker is sorted
     daily_tracker = daily_tracker.sort_values(['storeid', 'product_num', 'date_only']).reset_index(drop=True)
+
+    # Extract store info for later merge
+    store_info_cols = ['storeid', 'storenm', 'district', 'driver_assigned', 'address']
+    available_store_cols = [col for col in store_info_cols if col in daily_tracker.columns]
+
+    if available_store_cols:
+        store_info = daily_tracker[available_store_cols].drop_duplicates(subset=['storeid']).reset_index(drop=True)
+    else:
+        store_info = None
 
     # Generate predictions using model
     recommendations = model.predict_next_day_delivery(daily_tracker, prediction_date=prediction_date)
@@ -87,6 +100,14 @@ def predict_next_day(
     # Add date column
     recommendations['date'] = prediction_date
 
+    # Merge with store info if available
+    if store_info is not None:
+        recommendations = recommendations.merge(
+            store_info,
+            on='storeid',
+            how='left'
+        )
+
     # Sort by store and product
     recommendations = recommendations.sort_values(['storeid', 'product_num']).reset_index(drop=True)
 
@@ -94,12 +115,14 @@ def predict_next_day(
     output_columns = [
         'date',
         'storeid',
+        'storenm',
         'product_num',
         'recommended_delivery'
     ]
 
     # Add optional columns if they exist
-    for col in ['store_type', 'predicted_demand', 'expected_waste', 'expected_waste_rate']:
+    for col in ['store_type', 'predicted_demand', 'expected_waste', 'expected_waste_rate',
+                'district', 'driver_assigned', 'address']:
         if col in recommendations.columns:
             output_columns.append(col)
 
@@ -108,6 +131,40 @@ def predict_next_day(
     recommendations = recommendations[final_columns]
 
     return recommendations
+
+
+def split_by_driver(recommendations: pd.DataFrame) -> dict:
+    """
+    Split recommendations into separate DataFrames for each driver.
+
+    Args:
+        recommendations: DataFrame with prediction results including driver_assigned column
+
+    Returns:
+        Dictionary where keys are driver names/IDs and values are DataFrames
+        with recommendations for that driver. Includes a special key 'unassigned'
+        for stores without assigned drivers.
+    """
+    if 'driver_assigned' not in recommendations.columns:
+        raise ValueError("driver_assigned column not found in recommendations")
+
+    driver_splits = {}
+
+    # Get unique drivers (excluding NaN/None)
+    drivers = recommendations['driver_assigned'].dropna().unique()
+
+    # Split by each driver
+    for driver in drivers:
+        driver_data = recommendations[recommendations['driver_assigned'] == driver].copy()
+        if len(driver_data) > 0:
+            driver_splits[driver] = driver_data
+
+    # Handle unassigned stores
+    unassigned_data = recommendations[recommendations['driver_assigned'].isna()].copy()
+    if len(unassigned_data) > 0:
+        driver_splits['unassigned'] = unassigned_data
+
+    return driver_splits
 
 
 def get_prediction_summary(recommendations: pd.DataFrame) -> dict:
